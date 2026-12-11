@@ -1,0 +1,6 @@
+{
+  "name": "Cámara Plenaria — Sistema de Votación Parlamentaria",
+  "description": "Sistema electrónico de votación parlamentaria en tiempo real con tablero plenario en hemiciclo, consola de presidencia, vista móvil para curules y actas nominales.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
