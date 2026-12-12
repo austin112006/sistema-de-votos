@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { HistoryEntry, Member, Motion, ParliamentState, RoomMessage, SpeechRequest, SupabaseConfig, VoteRecord } from '../types/parliament';
 import { createSampleParliamentState, normalizeState } from '../data/sampleSession';
+import { generatePin4 } from '../utils/parliamentLogic';
 
 export const DEFAULT_SUPABASE_URL = 'https://bcnpgufsxyhdkizfsues.supabase.co';
 export const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_sdSiXgrkartQNJEuWXHpBw_QHJ8_vlN';
@@ -62,7 +63,8 @@ export const ERROR_TEXT: Record<string, string> = {
   NOT_PUBLIC: 'Esta sesión no es pública.',
   TEMPLATE_NOT_FOUND: 'La plantilla ya no existe.',
   INVALID_CODE: 'El código no es válido.',
-  MESA_UNAUTHORIZED: 'La clave no es válida para esta sala (ni de Presidencia ni de Secretaría).',
+  OWN_VOTE: 'Ese miembro ya votó desde su celular. La Mesa no puede cambiar ni borrar su voto.',
+  MESA_UNAUTHORIZED: 'Código de sala o clave incorrectos.',
   ORG_UNAUTHORIZED: 'Código o clave de institución incorrectos.',
   NOT_SECRETARY: 'Esta acción es solo para la Presidencia.',
   EMAIL_SEND_FAILED: 'No se pudo enviar el código al correo. Intente de nuevo en un minuto.',
@@ -220,14 +222,14 @@ export async function createOnlineRoom(config: SupabaseConfig, source: Parliamen
   for (let i = 0; i < 4 && !r.ok && r.error === 'DUPLICATE_CODE'; i++) {
     code = `SES-${new Date().getFullYear()}-${randomChars(4)}`;
     r = await callRpc(client, 'create_session', {
-      p_session_code: code, p_presidency_key: presidencyKey, p_title: source.session.title, p_chamber_name: source.session.chamberName, p_quorum: source.session.quorumRequired,
+      p_session_code: code, p_presidency_key: presidencyKey, p_title: source.session.title, p_chamber_name: source.session.chamberName, p_quorum: 0,
     });
   }
   const auth = { p_session_code: code, p_presidency_key: presidencyKey };
   // Identificadores nuevos: los del ejemplo son iguales en todos los navegadores.
   if (r.ok && source.members.length) {
     // Con asistencia automática, cada miembro queda presente al entrar con su PIN.
-    r = await callRpc(client, 'presidency_save_members', { ...auth, p_replace: false, p_rows: source.members.map((m) => ({ ...memberRow(m), id: crypto.randomUUID(), attendance: 'absent' })) });
+    r = await callRpc(client, 'presidency_save_members', { ...auth, p_replace: false, p_rows: source.members.map((m) => ({ ...memberRow(m), id: crypto.randomUUID(), attendance: 'absent', pin: generatePin4() })) });
   }
   if (r.ok && source.motions.length) {
     // Los bloques y las pruebas no se copian; las enmiendas conservan su proyecto.

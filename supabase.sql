@@ -1,5 +1,5 @@
 -- ============================================================================
--- CÁMARA PLENARIA · Esquema Supabase, versión 4
+-- CÁMARA PLENARIA · Esquema Supabase, versión 4.1
 -- Pegar completo en Supabase > SQL Editor > Run. Se puede ejecutar varias veces.
 -- Incluye todo: sirve para un proyecto nuevo y también actualiza las versiones 1,
 -- 2 y 3 sin borrar miembros, iniciativas ni votos.
@@ -1059,11 +1059,13 @@ begin
   if not found or m.status <> 'open' or m.closes_at < clock_timestamp() then return cp_fail('VOTING_CLOSED'); end if;
   if m.secret then return cp_fail('SECRET_NO_PROXY'); end if;
   if p_choice is null then
-    delete from votes where motion_id = m.id and round = m.round and member_id = any(p_member_ids);
+    -- La Mesa solo retira votos que ella misma registró: nunca el voto que un miembro emitió desde su celular.
+    delete from votes where motion_id = m.id and round = m.round and member_id = any(p_member_ids) and via = 'mesa';
   else
     insert into votes (session_id, motion_id, member_id, round, choice, via)
       select v, m.id, b.id, m.round, p_choice, 'mesa' from members b where b.session_id = v and b.attendance = 'present' and b.id = any(p_member_ids)
-    on conflict (motion_id, member_id, round) do update set choice = excluded.choice, via = 'mesa', cast_at = clock_timestamp();
+    on conflict (motion_id, member_id, round) do update set choice = excluded.choice, via = 'mesa', cast_at = clock_timestamp()
+      where votes.via = 'mesa';
   end if;
   return cp_done(v);
 exception when check_violation then return cp_fail('INVALID_DATA');

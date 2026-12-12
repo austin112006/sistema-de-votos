@@ -321,9 +321,14 @@ export const localEngine = {
         votes: [...s.votes, { id: `v-${id}-r${m.round}-${memberId}`, sessionId: s.session.id, motionId: id, memberId, round: m.round, choice: null, castAt: iso(), via }],
       };
     }
-    const votes: VoteRecord[] = s.votes.filter((v) => !(v.motionId === id && v.round === m.round && ids.includes(v.memberId)));
+    // Igual que en el servidor: la Mesa no toca el voto que un miembro emitió desde su celular.
+    const own = new Set(
+      via === 'mesa' ? s.votes.filter((v) => v.motionId === id && v.round === m.round && v.via === 'curul').map((v) => v.memberId) : []
+    );
+    const target = ids.filter((x) => !own.has(x));
+    const votes: VoteRecord[] = s.votes.filter((v) => !(v.motionId === id && v.round === m.round && target.includes(v.memberId)));
     if (choice) {
-      for (const memberId of ids) {
+      for (const memberId of target) {
         votes.push({ id: `v-${id}-r${m.round}-${memberId}`, sessionId: s.session.id, motionId: id, memberId, round: m.round, choice, castAt: iso(), via });
       }
     }

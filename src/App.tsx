@@ -104,6 +104,7 @@ function RoomApp() {
   const [newRoom, setNewRoom] = useState(false);
   const [notice, setNotice] = useState<{ id: number; text: string } | null>(null);
   const [presidencyKeyInput, setPresidencyKeyInput] = useState('');
+  const [roomCodeInput, setRoomCodeInput] = useState('');
   const [presidencyAuthError, setPresidencyAuthError] = useState<string | null>(null);
   const [verifyingPresidency, setVerifyingPresidency] = useState(false);
   const [savedAuth, setSavedAuth] = useState<DelegateSessionAuth | null>(() => loadDelegate(config.syncMode === 'supabase'));
@@ -125,7 +126,8 @@ function RoomApp() {
   );
 
   // En demostración no hay nada que proteger: los datos son ficticios y solo están en este navegador.
-  const presidencyUnlocked = !remote || !!config.presidencyKey;
+  // La consola de la Mesa siempre pide clave (Presidencia o Secretaría) de una sala en línea.
+  const presidencyUnlocked = remote && !!config.presidencyKey;
   const canAccessPresidency = !route.isMobile;
 
   // ---- Curul de este dispositivo
@@ -170,7 +172,8 @@ function RoomApp() {
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
   const lastBeep = useRef<number | null>(null);
   const closing = useRef<string | null>(null);
-  const mayClose = !remote || (!!config.presidencyKey && canAccessPresidency);
+  // Solo la Presidencia cierra al acabarse el tiempo (la Secretaría no puede cerrar votaciones).
+  const mayClose = !remote || (!!config.presidencyKey && config.mesaRole !== 'secretaria' && canAccessPresidency);
   const openId = activeMotion?.status === 'open' ? activeMotion.id : null;
   const closesAt = openId ? activeMotion!.closesAt : null;
   useEffect(() => {
@@ -217,6 +220,14 @@ function RoomApp() {
 
   const castMesaVotes = (memberIds: string[], choice: VoteChoice | null) => {
     if (!openId) return Promise.resolve(false);
+    // El voto emitido desde el celular es del miembro: la Mesa no lo cambia ni lo borra.
+    const own = new Set(
+      (state?.votes ?? []).filter((v) => v.motionId === openId && v.round === activeMotion?.round && v.via === 'curul').map((v) => v.memberId)
+    );
+    if (memberIds.length && memberIds.every((x) => own.has(x))) {
+      showError('OWN_VOTE');
+      return Promise.resolve(false);
+    }
     return act('presidency_cast_votes', { p_motion_id: openId, p_member_ids: memberIds, p_choice: choice }, (s) =>
       localEngine.castVotes(s, openId, memberIds, choice, 'mesa')
     );
@@ -433,6 +444,28 @@ function RoomApp() {
     applyConfig({ ...config, presidencyKey: key, mesaRole: r.ok ? 'presidencia' : 'secretaria' });
   };
 
+  /** Ingreso de la Mesa Directiva cuando todavía no hay sala abierta en esta pestaña. */
+  const handleMesaLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const roomCode = roomCodeInput.trim().toUpperCase();
+    const key = presidencyKeyInput.trim();
+    setPresidencyAuthError(null);
+    setVerifyingPresidency(true);
+    const client0 = getSupabaseClient(config);
+    const r = await callRpc(client0, 'presidency_verify', { p_session_code: roomCode, p_presidency_key: key });
+    const sec = !r.ok && r.error === 'UNAUTHORIZED' ? await callRpc(client0, 'mesa_verify', { p_session_code: roomCode, p_key: key }) : null;
+    setVerifyingPresidency(false);
+    if (!r.ok && !sec?.ok) {
+      setPresidencyAuthError(errorText(r.error === 'UNAUTHORIZED' ? 'MESA_UNAUTHORIZED' : r.error));
+      return;
+    }
+    setPresidencyKeyInput('');
+    setRoomCodeInput('');
+    applyConfig({ ...config, syncMode: 'supabase', roomCode, presidencyKey: key, mesaRole: r.ok ? 'presidencia' : 'secretaria' });
+  };
+  /** Cierra la sesión de la Mesa en esta pestaña sin salir de la sala. */
+  const lockMesa = () => applyConfig({ ...config, presidencyKey: '', mesaRole: 'presidencia' });
+
   const createRoom = async (draft: SupabaseConfig) => {
     if (!state) return 'Espere a que cargue la sesión.';
     const r = await createOnlineRoom(draft, state);
@@ -562,18 +595,22 @@ function RoomApp() {
                 <span>{remote ? (status === 'live' ? 'En vivo' : 'Conectando') : 'Crear sala en línea'}</span>
               </button>
             )}
+            {canAccessPresidency && presidencyUnlocked && (viewMode === 'presidency' || viewMode === 'org') && (
+              <button
+                type="button"
+                onClick={lockMesa}
+                className="min-h-[44px] px-3.5 py-2 rounded-lg bg-[#1E293B] hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+              >
+                <Lock className="w-4 h-4" />
+                <span>Cerrar sesión</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
 
       {/* Main Content */}
       <main id="top" className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-6">
-        {!remote && (
-          <p className="mb-4 rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-2.5 text-sm text-sky-100">
-            <strong>Modo demostración.</strong> Los datos son ficticios y solo existen en este navegador.
-            {canAccessPresidency && viewMode !== 'mobile' && ' Para votar con celulares, cree una sala en línea desde Presidencia.'}
-          </p>
-        )}
         {remote && state && (status === 'offline' || status === 'not_found') && viewMode !== 'mobile' && (
           <p role="alert" className="mb-4 rounded-lg border border-rose-600/60 bg-rose-950/70 px-4 py-2.5 text-sm text-rose-100">
             Sin conexión con la sala. Lo que ve puede estar desactualizado.
@@ -609,7 +646,73 @@ function RoomApp() {
           />
         )}
 
-        {state && canAccessPresidency && viewMode === 'presidency' && !presidencyUnlocked && (
+        {state && canAccessPresidency && viewMode === 'presidency' && !remote && (
+          <div className="w-full max-w-md mx-auto py-4 sm:py-10">
+            <section className="bg-[#131C30] border border-slate-800 rounded-2xl p-6 space-y-5">
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center gap-2 text-xs font-semibold text-amber-400">
+                  <Lock className="w-4 h-4" />
+                  <span>Acceso Restringido · Mesa Directiva</span>
+                </div>
+                <h1 className="text-xl font-bold text-white">Ingreso de la Mesa Directiva</h1>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Presidencia entra con la clave de Presidencia; Secretaría, con la clave de Secretaría que le entregó la Presidencia.
+                </p>
+              </div>
+              <form onSubmit={handleMesaLogin} className="space-y-4">
+                <div>
+                  <label htmlFor="mesa-room-input" className="block text-xs text-slate-300 font-medium mb-1.5">Código de sala</label>
+                  <input
+                    id="mesa-room-input"
+                    required
+                    autoComplete="off"
+                    value={roomCodeInput}
+                    onChange={(e) => setRoomCodeInput(e.target.value)}
+                    placeholder="SES-2026-XXXX"
+                    className="w-full min-h-[48px] bg-[#0B1120] border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white uppercase focus-visible:outline-2 focus-visible:outline-amber-400"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="mesa-key-input" className="block text-xs text-slate-300 font-medium mb-1.5">Clave</label>
+                  <div className="relative">
+                    <KeyRound className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="mesa-key-input"
+                      type="password"
+                      required
+                      value={presidencyKeyInput}
+                      onChange={(e) => setPresidencyKeyInput(e.target.value)}
+                      placeholder="Clave de Presidencia o de Secretaría"
+                      className="w-full min-h-[48px] bg-[#0B1120] border border-slate-700 rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-white focus-visible:outline-2 focus-visible:outline-amber-400"
+                    />
+                  </div>
+                </div>
+                {presidencyAuthError && (
+                  <div role="alert" className="bg-rose-950/70 border border-rose-700/70 rounded-xl p-3 text-xs text-rose-200">{presidencyAuthError}</div>
+                )}
+                <button
+                  type="submit"
+                  disabled={verifyingPresidency}
+                  className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-sm font-bold text-slate-950"
+                >
+                  {verifyingPresidency ? 'Verificando…' : 'Iniciar sesión'}
+                </button>
+              </form>
+              <div className="border-t border-slate-800 pt-4 space-y-2">
+                <p className="text-xs text-slate-400">¿Es la primera vez? Cree una sala: recibirá su código y la clave de Presidencia.</p>
+                <button
+                  type="button"
+                  onClick={() => setConfigModalOpen(true)}
+                  className="w-full min-h-[48px] px-4 rounded-xl bg-[#1E293B] hover:bg-slate-700 border border-slate-700 text-sm font-semibold text-slate-100 inline-flex items-center justify-center gap-2"
+                >
+                  <Cloud className="w-4 h-4 text-amber-400" /> Crear sala nueva
+                </button>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {state && canAccessPresidency && viewMode === 'presidency' && remote && !presidencyUnlocked && (
           <div className="w-full max-w-md mx-auto py-4 sm:py-10">
             <section className="bg-[#131C30] border border-slate-800 rounded-2xl p-6 space-y-5">
               <div className="space-y-1.5">
@@ -828,7 +931,7 @@ function RoomApp() {
       </nav>
 
       {/* Supabase & SQL Modal (solo Presidencia) */}
-      {canAccessPresidency && presidencyUnlocked && viewMode === 'presidency' && (
+      {canAccessPresidency && (presidencyUnlocked || !remote) && viewMode === 'presidency' && (
         <SupabaseConfigModal
           key={config.roomCode || 'local'}
           isOpen={configModalOpen}

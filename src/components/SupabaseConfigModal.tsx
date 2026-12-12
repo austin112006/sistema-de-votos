@@ -124,7 +124,7 @@ export const SupabaseConfigModal: React.FC<SupabaseConfigModalProps> = ({ isOpen
             <>
               <section className="space-y-3">
                 <h3 className="text-base font-semibold text-white">Crear una sala nueva</h3>
-                <p className="text-sm text-slate-300">Copia los miembros, los PIN y el orden del día actuales, sin el historial. La clave de Presidencia se genera sola.</p>
+                <p className="text-sm text-slate-300">Copia los miembros y el orden del día actuales como punto de partida, con PIN nuevos y sin el historial. La clave de Presidencia se genera sola.</p>
                 <button type="button" onClick={() => void create()} disabled={busy} className={GOLD}>
                   <Plus className="w-4 h-4" />
                   <span>{busy ? 'Espere…' : 'Crear sala en línea'}</span>
@@ -178,7 +178,7 @@ export const SupabaseConfigModal: React.FC<SupabaseConfigModalProps> = ({ isOpen
 
           <section className="border-t border-slate-800 pt-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-base font-semibold text-white">Script SQL, versión 2</h3>
+              <h3 className="text-base font-semibold text-white">Script SQL, versión 4.1</h3>
               <CopyButton text={SUPABASE_SCHEMA_SQL} label="Copiar SQL" className={DARK} />
             </div>
             <p className="text-sm text-slate-300">Ejecútelo una vez en el SQL Editor de Supabase. Actualiza la versión anterior sin borrar miembros ni votos.</p>

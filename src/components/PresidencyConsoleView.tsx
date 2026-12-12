@@ -529,18 +529,6 @@ export const PresidencyConsoleView: React.FC<PresidencyConsoleViewProps> = ({
                       <label htmlFor="select-active-motion" className="block text-xs text-slate-400">
                         Iniciativa en Mesa
                       </label>
-                      {activeMotion && activeMotion.status !== 'open' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectMotion(null);
-                            flash('Mesa dejada en blanco (sin iniciativa activa en tablero ni celulares).');
-                          }}
-                          className="text-xs text-amber-400 hover:text-amber-300 underline font-medium"
-                        >
-                          Dejar mesa en blanco
-                        </button>
-                      )}
                     </div>
                     <select
                       id="select-active-motion"
@@ -557,6 +545,21 @@ export const PresidencyConsoleView: React.FC<PresidencyConsoleViewProps> = ({
                       ))}
                     </select>
                   </div>
+
+                  {activeMotion && (
+                    <button
+                      type="button"
+                      disabled={votingOpen}
+                      onClick={() => {
+                        onSelectMotion(null);
+                        flash('Mesa en blanco: no hay iniciativa en el tablero ni en los celulares.');
+                      }}
+                      title={votingOpen ? 'Cierre o anule la votación primero' : undefined}
+                      className="w-full min-h-[44px] px-4 rounded-lg border border-amber-500/60 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-semibold text-amber-200"
+                    >
+                      {votingOpen ? 'Mesa en blanco (cierre la votación primero)' : 'Mesa en blanco'}
+                    </button>
+                  )}
 
                   {!activeMotion && (
                     <div className="bg-[#0B1120] border border-slate-800 rounded-lg p-3.5 text-xs text-slate-300">
