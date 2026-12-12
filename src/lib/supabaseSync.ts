@@ -66,6 +66,8 @@ export const ERROR_TEXT: Record<string, string> = {
   OWN_VOTE: 'Ese miembro ya votó desde su celular. La Mesa no puede cambiar ni borrar su voto.',
   MESA_UNAUTHORIZED: 'Código de sala o clave incorrectos.',
   ORG_UNAUTHORIZED: 'Código o clave de institución incorrectos.',
+  MASTER_KEY_NOT_SET: 'Falta configurar la clave maestra en Supabase (vea el README).',
+  MASTER_KEY_INVALID: 'La clave maestra no es correcta.',
   NOT_SECRETARY: 'Esta acción es solo para la Presidencia.',
   EMAIL_SEND_FAILED: 'No se pudo enviar el código al correo. Intente de nuevo en un minuto.',
   EMAIL_CODE_INVALID: 'El código del correo no es válido o ya venció.',
@@ -194,6 +196,7 @@ export function snapshotToState(r: any, pins: Record<string, string>): Parliamen
       id: s.id, code: s.code, title: s.title, chamberName: s.chamber_name, quorumRequired: s.quorum_required, activeMotionId: s.active_motion_id, updatedAt: s.updated_at,
       autoAttendance: s.auto_attendance ?? true, accessMode: s.access_mode ?? 'pin', startedAt: s.started_at, endedAt: s.ended_at ?? null, recessAt: s.recess_at ?? null,
       recessUntil: s.recess_until ?? null, recessReason: s.recess_reason ?? '', singleDevice: s.single_device ?? true, publicMode: s.public_mode ?? 'totals',
+      majorityBase: s.majority_base === 'present' ? 'present' : 'total', zeroTie: s.zero_tie === 'rechazado' ? 'rechazado' : 'empate',
       publicCode: s.public_code ?? null, orgId: s.org_id ?? null,
     },
     members, motions, votes, history, speeches, messages, minutes: r.minutes ?? [],
@@ -214,15 +217,15 @@ export const motionRow = (m: Motion) => ({
 });
 
 /** Crea una sala con clave propia y copia miembros y orden del día (sin historial). */
-export async function createOnlineRoom(config: SupabaseConfig, source: ParliamentState): Promise<{ ok: true; config: SupabaseConfig } | { ok: false; error: string }> {
+export async function createOnlineRoom(config: SupabaseConfig, source: ParliamentState, org: { code: string; key: string }): Promise<{ ok: true; config: SupabaseConfig } | { ok: false; error: string }> {
   const client = getSupabaseClient(config);
   const presidencyKey = randomChars(12);
   let code = '';
   let r: RpcResult = { ok: false, error: 'DUPLICATE_CODE' };
   for (let i = 0; i < 4 && !r.ok && r.error === 'DUPLICATE_CODE'; i++) {
     code = `SES-${new Date().getFullYear()}-${randomChars(4)}`;
-    r = await callRpc(client, 'create_session', {
-      p_session_code: code, p_presidency_key: presidencyKey, p_title: source.session.title, p_chamber_name: source.session.chamberName, p_quorum: 0,
+    r = await callRpc(client, 'org_create_session', {
+      p_org_code: org.code, p_org_key: org.key, p_session_code: code, p_presidency_key: presidencyKey, p_title: source.session.title, p_chamber_name: source.session.chamberName, p_quorum: 0,
     });
   }
   const auth = { p_session_code: code, p_presidency_key: presidencyKey };

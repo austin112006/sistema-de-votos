@@ -1,5 +1,5 @@
 -- ============================================================================
--- CÁMARA PLENARIA · Esquema Supabase, versión 4.1
+-- CÁMARA PLENARIA · Esquema Supabase, versión 4.2
 -- Pegar completo en Supabase > SQL Editor > Run. Se puede ejecutar varias veces.
 -- Incluye todo: sirve para un proyecto nuevo y también actualiza las versiones 1,
 -- 2 y 3 sin borrar miembros, iniciativas ni votos.
@@ -1497,10 +1497,180 @@ begin
       'cohesion', round(avg(case when f + c + a > 0 then greatest(f, c, a)::numeric / (f + c + a) end) * 100, 1)) x from fv group by faction) y), '[]')));
 end $$;
 
+-- 20.12 VERSIÓN 4.2 -----------------------------------------------------------
+-- Reglas por sala, clave maestra para crear instituciones, salas creadas solo por
+-- una institución, recuperación de la clave de Presidencia, exportación y «ping».
+alter table public.sessions add column if not exists majority_base text not null default 'total';
+alter table public.sessions add column if not exists zero_tie text not null default 'empate';
+do $$ begin
+  alter table public.sessions add constraint sessions_majority_base_chk check (majority_base in ('total', 'present'));
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table public.sessions add constraint sessions_zero_tie_chk check (zero_tie in ('empate', 'rechazado'));
+exception when duplicate_object then null; end $$;
+
+create table if not exists public.app_settings (id boolean primary key default true check (id), master_key_hash text null);
+revoke all on public.app_settings from anon, authenticated;
+
+-- Solo se usa desde el SQL Editor de Supabase:  select public.admin_set_master_key('su-clave-maestra');
+create or replace function public.admin_set_master_key(p_key text) returns text
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  if length(trim(coalesce(p_key, ''))) < 10 then raise exception 'La clave maestra debe tener al menos 10 caracteres.'; end if;
+  insert into app_settings (id, master_key_hash) values (true, crypt(trim(p_key), gen_salt('bf')))
+    on conflict (id) do update set master_key_hash = excluded.master_key_hash;
+  return 'Clave maestra guardada.';
+end $$;
+revoke all on function public.admin_set_master_key(text) from public, anon, authenticated;
+
+-- Crear una institución exige la clave maestra.
+drop function if exists public.create_org(text, text, text);
+create or replace function public.create_org(p_org_code text, p_org_key text, p_name text, p_master_key text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare h text;
+begin
+  select master_key_hash into h from app_settings where id;
+  if h is null then return cp_fail('MASTER_KEY_NOT_SET'); end if;
+  if h <> crypt(trim(coalesce(p_master_key, '')), h) then return cp_fail('MASTER_KEY_INVALID'); end if;
+  if length(trim(coalesce(p_org_key, ''))) < 10 then return cp_fail('KEY_TOO_SHORT'); end if;
+  if upper(trim(p_org_code)) !~ '^[A-Z0-9-]{4,24}$' then return cp_fail('INVALID_CODE'); end if;
+  insert into organizations (code, name, key_hash) values (upper(trim(p_org_code)), trim(p_name), crypt(trim(p_org_key), gen_salt('bf')));
+  return jsonb_build_object('ok', true, 'code', upper(trim(p_org_code)));
+exception when unique_violation then return cp_fail('DUPLICATE_CODE'); when not_null_violation then return cp_fail('INVALID_DATA');
+end $$;
+
+-- Las salas ya no se crean sin institución: create_session queda solo para uso interno.
+revoke all on function public.create_session(text, text, text, text, integer) from public, anon, authenticated;
+create or replace function public.org_create_session(p_org_code text, p_org_key text, p_session_code text, p_presidency_key text, p_title text, p_chamber_name text, p_quorum integer)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare o uuid := cp_org(p_org_code, p_org_key); r jsonb;
+begin
+  if o is null then return cp_fail('ORG_UNAUTHORIZED'); end if;
+  r := create_session(p_session_code, p_presidency_key, p_title, p_chamber_name, p_quorum);
+  if (r->>'ok')::boolean then update sessions set org_id = o where code = r->>'code'; end if;
+  return r;
+end $$;
+
+-- Salas de la institución y nueva clave de Presidencia si se perdió.
+create or replace function public.org_rooms(p_org_code text, p_org_key text) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare o uuid := cp_org(p_org_code, p_org_key);
+begin
+  if o is null then return cp_fail('UNAUTHORIZED'); end if;
+  return jsonb_build_object('ok', true, 'rooms', coalesce((select jsonb_agg(jsonb_build_object('code', s.code, 'title', s.title, 'startedAt', s.started_at,
+    'endedAt', s.ended_at, 'members', (select count(*) from members m where m.session_id = s.id)) order by s.started_at desc)
+    from (select * from sessions where org_id = o order by started_at desc limit 200) s), '[]'));
+end $$;
+
+create or replace function public.org_reset_room_key(p_org_code text, p_org_key text, p_session_code text, p_new_key text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare o uuid := cp_org(p_org_code, p_org_key); v uuid;
+begin
+  if o is null then return cp_fail('UNAUTHORIZED'); end if;
+  if length(trim(coalesce(p_new_key, ''))) < 10 then return cp_fail('KEY_TOO_SHORT'); end if;
+  select id into v from sessions where code = upper(trim(p_session_code)) and org_id = o;
+  if v is null then return cp_fail('SESSION_NOT_FOUND'); end if;
+  update session_secrets set presidency_key_hash = crypt(trim(p_new_key), gen_salt('bf')) where session_id = v;
+  perform set_config('cp.actor', 'Institución', true);
+  perform cp_audit(v, 'clave_presidencia_restablecida', '{}');
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Exportación del período: asistencia y votaciones de todas las salas vinculadas.
+create or replace function public.org_export(p_org_code text, p_org_key text, p_from date default null, p_to date default null) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare o uuid := cp_org(p_org_code, p_org_key);
+begin
+  if o is null then return cp_fail('UNAUTHORIZED'); end if;
+  return jsonb_build_object('ok', true, 'sessions', coalesce((select jsonb_agg(jsonb_build_object(
+      'code', s.code, 'title', s.title, 'chamberName', s.chamber_name, 'startedAt', s.started_at, 'endedAt', s.ended_at,
+      'members', coalesce((select jsonb_agg(jsonb_build_object('seatNumber', m.seat_number, 'fullName', m.full_name, 'faction', m.faction, 'role', m.role,
+          'attendance', m.attendance,
+          'firstEntry', (select min(l.at) from attendance_log l where l.member_id = m.id and l.event = 'entrada'),
+          'lastExit', (select max(l.at) from attendance_log l where l.member_id = m.id and l.event = 'salida')) order by m.seat_number)
+        from members m where m.session_id = s.id), '[]'),
+      'votings', coalesce((select jsonb_agg(h order by h->>'closedAt') from motions q, jsonb_array_elements(q.history) h
+        where q.session_id = s.id and not q.is_test and h->>'blockId' is null), '[]')) order by s.started_at)
+    from sessions s where s.org_id = o and (p_from is null or s.started_at >= p_from) and (p_to is null or s.started_at < p_to + 1)), '[]'));
+end $$;
+
+-- Mantiene activo el proyecto gratuito de Supabase (lo llama una tarea de GitHub).
+create or replace function public.ping() returns jsonb language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('ok', true, 'now', clock_timestamp(), 'sessions', (select count(*) from sessions))
+$$;
+
+-- Reglas por sala.
+create or replace function public.presidency_update_session(p_session_code text, p_presidency_key text, p_patch jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare v uuid := cp_mesa(p_session_code, p_presidency_key, false); a uuid;
+begin
+  if v is null then return cp_fail('UNAUTHORIZED'); end if;
+  if p_patch ? 'activeMotionId' then
+    if cp_voting(v) then return cp_fail('VOTING_OPEN'); end if;
+    a := (p_patch->>'activeMotionId')::uuid;
+    if a is not null and not exists (select 1 from motions where id = a and session_id = v) then return cp_fail('MOTION_NOT_FOUND'); end if;
+    update sessions set active_motion_id = a where id = v;
+  end if;
+  if (p_patch ? 'majorityBase' or p_patch ? 'zeroTie') and cp_voting(v) then return cp_fail('VOTING_OPEN'); end if;
+  update sessions set title = coalesce(nullif(trim(p_patch->>'title'), ''), title), chamber_name = coalesce(nullif(trim(p_patch->>'chamberName'), ''), chamber_name),
+    quorum_required = greatest(coalesce((p_patch->>'quorumRequired')::int, quorum_required), 0),
+    auto_attendance = coalesce((p_patch->>'autoAttendance')::boolean, auto_attendance), access_mode = coalesce(p_patch->>'accessMode', access_mode),
+    single_device = coalesce((p_patch->>'singleDevice')::boolean, single_device), public_mode = coalesce(p_patch->>'publicMode', public_mode),
+    majority_base = coalesce(p_patch->>'majorityBase', majority_base), zero_tie = coalesce(p_patch->>'zeroTie', zero_tie) where id = v;
+  return cp_done(v);
+exception when check_violation or invalid_text_representation then return cp_fail('INVALID_DATA');
+end $$;
+
+create or replace function public.cp_track_sessions() returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.ended_at is not null and old.ended_at is null then perform cp_audit(new.id, 'sesion_terminada', '{}');
+  elsif new.recess_at is not null and old.recess_at is null then perform cp_audit(new.id, 'receso_iniciado', jsonb_build_object('motivo', new.recess_reason, 'hasta', new.recess_until));
+  elsif new.recess_at is null and old.recess_at is not null then perform cp_audit(new.id, 'receso_terminado', '{}');
+  elsif new.recess_until is distinct from old.recess_until then perform cp_audit(new.id, 'receso_modificado', jsonb_build_object('hasta', new.recess_until));
+  elsif (new.title, new.chamber_name, new.quorum_required, new.auto_attendance, new.access_mode, new.single_device, new.public_mode, new.majority_base, new.zero_tie)
+    is distinct from (old.title, old.chamber_name, old.quorum_required, old.auto_attendance, old.access_mode, old.single_device, old.public_mode, old.majority_base, old.zero_tie) then
+    perform cp_audit(new.id, 'sesion_configurada', jsonb_build_object('titulo', new.title, 'quorum', new.quorum_required, 'asistencia_automatica', new.auto_attendance,
+      'acceso', new.access_mode, 'un_telefono', new.single_device, 'vista_publica', new.public_mode, 'mayoria_sobre', new.majority_base, 'empate_cero', new.zero_tie));
+  end if;
+  return null;
+end $$;
+
+create or replace function public.presidency_close_voting(p_session_code text, p_presidency_key text, p_motion_id uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare v uuid := cp_mesa(p_session_code, p_presidency_key, false); m motions; t timestamptz; f int; c int; a int; tot int; pres int; need int; q int; res text; roll jsonb; mb text; zt text; base int;
+begin
+  if v is null then return cp_fail('UNAUTHORIZED'); end if;
+  select * into m from motions where id = p_motion_id and session_id = v for update;
+  if not found or m.status <> 'open' then return cp_fail('VOTING_CLOSED'); end if;
+  t := clock_timestamp(); q := cp_quorum(v);
+  select count(*), count(*) filter (where b.attendance = 'present'), count(*) filter (where b.attendance = 'present' and x.choice = 'favor'),
+    count(*) filter (where b.attendance = 'present' and x.choice = 'contra'), count(*) filter (where b.attendance = 'present' and x.choice = 'abstencion'),
+    coalesce(jsonb_agg(jsonb_build_object('memberId', b.id, 'seatNumber', b.seat_number, 'fullName', b.full_name, 'faction', b.faction, 'factionColor', b.faction_color,
+      'role', b.role, 'attendance', b.attendance, 'voted', b.attendance = 'present' and x.id is not null,
+      'choice', case when b.attendance = 'present' then x.choice end, 'via', case when b.attendance = 'present' then x.via end) order by b.seat_number), '[]')
+    into tot, pres, f, c, a, roll
+    from members b left join votes x on x.member_id = b.id and x.motion_id = m.id and x.round = m.round where b.session_id = v;
+  if m.secret then select favor, contra, abstencion into f, c, a from secret_tally where motion_id = m.id and round = m.round; end if;
+  -- Reglas de la sala: mayoría absoluta y calificada sobre el total o sobre los presentes; empate 0 a 0.
+  select majority_base, zero_tie into mb, zt from sessions where id = v;
+  base := case when mb = 'present' then pres else tot end;
+  need := case m.majority_rule when 'simple' then c + 1 when 'absoluta' then base / 2 + 1 else (base * 2 + 2) / 3 end;
+  res := case when f >= need then 'APROBADO'
+    when m.majority_rule = 'simple' and f = c then case when f = 0 and zt = 'rechazado' then 'RECHAZADO' else 'EMPATE' end
+    else 'RECHAZADO' end;
+  update motions set status = 'closed', closed_at = t, history = history || jsonb_build_array(jsonb_build_object(
+    'id', 'hist-' || m.id || '-r' || m.round, 'motionId', m.id, 'parentId', m.parent_id, 'secret', m.secret, 'isTest', m.is_test,
+    'blockItems', (select jsonb_agg(jsonb_build_object('code', i.code, 'title', i.title) order by i.sort_order) from motions i where i.block_id = m.id), 'code', m.code, 'motionType', m.motion_type, 'title', m.title, 'description', m.description,
+    'majorityRule', m.majority_rule, 'round', m.round, 'result', res, 'openedAt', m.opened_at, 'closedAt', t, 'declaredAt', null, 'totalMembers', tot, 'presentCount', pres,
+    'absentCount', tot - pres, 'quorumRequired', q, 'hadQuorum', pres >= q, 'favorCount', f, 'contraCount', c, 'abstencionCount', a,
+    'unvotedPresentCount', pres - f - c - a, 'requiredVotes', need, 'majorityBase', mb, 'nominalVotes', roll)) where id = m.id;
+  return cp_done(v) || jsonb_build_object('result', res);
+end $$;
+
 -- 21) PERMISOS Y TIEMPO REAL --------------------------------------------------
 do $$ declare f record; t text; begin
   for f in select p.oid::regprocedure sig, p.proname from pg_proc p where p.pronamespace = 'public'::regnamespace
-    and (p.proname ~ '^(presidency|mesa|delegate|public|org|cp)_' or p.proname in ('create_org', 'verify_minutes', 'motion_text', 'session_snapshot', 'authenticate_delegate', 'cast_delegate_vote', 'create_session')) loop
+    and (p.proname ~ '^(presidency|mesa|delegate|public|org|cp)_' or p.proname in ('create_org', 'verify_minutes', 'motion_text', 'session_snapshot', 'authenticate_delegate', 'cast_delegate_vote', 'ping')) loop
     execute format('revoke all on function %s from public, anon, authenticated', f.sig);
     if f.proname = 'delegate_login_email' then execute format('grant execute on function %s to authenticated', f.sig);
     elsif f.proname !~ '^cp_' then execute format('grant execute on function %s to anon, authenticated', f.sig); end if;

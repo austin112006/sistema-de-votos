@@ -78,7 +78,7 @@ export async function printMinutes(w: Window, content: any, hash: string | null,
     <p><strong>${i + 1}. ${esc(h.code)} · ${esc(h.title)}</strong><br>
     <span class="muted">${esc(h.motionType)} · Ronda ${esc(h.round)} · ${h.secret ? 'Voto secreto · ' : ''}Cierre ${time(h.closedAt)}</span><br>
     ${h.blockItems?.length ? `Incluye: ${h.blockItems.map((x: any) => esc(x.code) + ' ' + esc(x.title)).join('; ')}<br>` : ''}
-    A favor ${h.favorCount} · En contra ${h.contraCount} · Abstención ${h.abstencionCount} · Presentes ${h.presentCount}/${h.totalMembers} · Mínimo ${h.requiredVotes}<br>
+    A favor ${h.favorCount} · En contra ${h.contraCount} · Abstención ${h.abstencionCount} · Presentes ${h.presentCount}/${h.totalMembers} · Mínimo ${h.requiredVotes}${h.majorityBase === 'present' ? ' (mayoría sobre presentes)' : ''}<br>
     <span class="res">Resultado: ${esc(h.result)}${h.declaredAt ? '' : ' (sin ratificar)'}</span></p>
     <table><thead><tr><th>Curul</th><th>Nombre</th><th>Bancada</th><th>Voto</th></tr></thead><tbody>
     ${(h.nominalVotes ?? []).map((n: any) => `<tr><td>${esc(n.seatNumber)}</td><td>${esc(n.fullName)}</td><td>${esc(n.faction)}</td><td>${voteText(n, !!h.secret)}${n.via === 'mesa' ? ' (registrado por la Mesa)' : ''}</td></tr>`).join('')}

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { CheckCircle2, Copy, FileText, Globe, KeyRound, Mail, Printer, ShieldAlert, ShieldCheck, Square } from 'lucide-react';
+import { CheckCircle2, Copy, Download, FileSpreadsheet, FileText, Globe, KeyRound, Mail, Printer, ShieldAlert, ShieldCheck, Square } from 'lucide-react';
+import type { AttendanceEvent } from '../types/parliament';
+import { downloadBackup, downloadSessionsExcel, stateToExportSession } from '../lib/exports';
 import type { ParliamentState, PublicMode } from '../types/parliament';
 import { errorText, type RpcResult } from '../lib/supabaseSync';
 import { appUrl, demoMinutesContent, openPrintWindow, printCards, printMinutes } from '../lib/printing';
@@ -308,6 +310,44 @@ export function EndSessionCard({
         </>
       )}
       {msg && <p role="alert" className="text-sm text-rose-200">{msg}</p>}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- Respaldo y Excel
+export function BackupCard({ state, online, mesa, loadAttendanceLog }: { state: ParliamentState; online: boolean; mesa: MesaCall; loadAttendanceLog: () => Promise<AttendanceEvent[] | null> }) {
+  const [busy, setBusy] = useState<'xlsx' | 'json' | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const excel = async () => {
+    setBusy('xlsx');
+    const log = online ? await loadAttendanceLog() : null;
+    downloadSessionsExcel([stateToExportSession(state, log)], `${state.session.code} ${state.session.title}`);
+    setBusy(null);
+  };
+  const json = async () => {
+    setBusy('json');
+    const [log, audit] = online ? await Promise.all([loadAttendanceLog(), mesa('mesa_audit')]) : [null, null];
+    downloadBackup(state, {
+      entradasYSalidas: log ?? state.attendanceLog ?? [],
+      auditoria: audit && audit.ok ? { integra: audit.intact, registros: audit.entries } : null,
+    });
+    setBusy(null);
+    setMsg('Respaldo descargado. Guárdelo junto con el acta en un lugar seguro (por ejemplo, Google Drive).');
+  };
+  return (
+    <section className={CARD} aria-labelledby="bak-h">
+      <h2 id="bak-h" className="text-base font-semibold text-white inline-flex items-center gap-2"><Download className="w-4 h-4 text-sky-400" /> Respaldo y Excel</h2>
+      <p className="text-sm text-slate-400">El plan gratis de Supabase no guarda copias de seguridad. Descargue un respaldo al terminar cada sesión.</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={!!busy} onClick={() => void excel()} className={`${BTN} bg-emerald-700 hover:bg-emerald-600 text-white`}>
+          <FileSpreadsheet className="w-4 h-4" /> {busy === 'xlsx' ? 'Preparando…' : 'Excel de esta sesión'}
+        </button>
+        <button type="button" disabled={!!busy} onClick={() => void json()} className={`${BTN} bg-[#1E293B] border border-slate-700`}>
+          <Download className="w-4 h-4" /> {busy === 'json' ? 'Preparando…' : 'Respaldo completo (JSON)'}
+        </button>
+      </div>
+      <p className="text-xs text-slate-400">El Excel trae asistencia, votaciones y votos nominales. El respaldo trae todo, incluida la auditoría, pero no los PIN.</p>
+      {msg && <p role="status" className="text-sm text-emerald-200">{msg}</p>}
     </section>
   );
 }

@@ -15,8 +15,9 @@ import { SupabaseConfigModal } from './components/SupabaseConfigModal';
 import { SessionControlPanel, type FloorAction } from './components/SessionControlPanel';
 import { RoomSettingsPanel } from './components/RoomSettingsPanel';
 import { AgendaToolsPanel } from './components/AgendaToolsPanel';
-import { AuditCard, EndSessionCard, MemberAccessCard, PublicPageCard, SecretaryKeyCard, type MesaCall } from './components/MesaToolsPanel';
+import { AuditCard, BackupCard, EndSessionCard, MemberAccessCard, PublicPageCard, SecretaryKeyCard, type MesaCall } from './components/MesaToolsPanel';
 import { SecretaryConsole } from './components/SecretaryConsole';
+import { Landing } from './components/Landing';
 import { EmailLogin } from './components/EmailLogin';
 import { OrgView, type OrgMember } from './components/OrgView';
 import { PublicArchiveView, PublicSessionView, VerifyMinutesView } from './components/PublicView';
@@ -105,6 +106,23 @@ function RoomApp() {
   const [notice, setNotice] = useState<{ id: number; text: string } | null>(null);
   const [presidencyKeyInput, setPresidencyKeyInput] = useState('');
   const [roomCodeInput, setRoomCodeInput] = useState('');
+  /** Sin sala, la portada reemplaza al ejemplo; el ejemplo se ve solo si se pide. */
+  const [demo, setDemo] = useState(() => {
+    try {
+      return sessionStorage.getItem('camara_demo_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const setDemoMode = (on: boolean) => {
+    setDemo(on);
+    try {
+      if (on) sessionStorage.setItem('camara_demo_v1', '1');
+      else sessionStorage.removeItem('camara_demo_v1');
+    } catch {
+      /* sin almacenamiento */
+    }
+  };
   const [presidencyAuthError, setPresidencyAuthError] = useState<string | null>(null);
   const [verifyingPresidency, setVerifyingPresidency] = useState(false);
   const [savedAuth, setSavedAuth] = useState<DelegateSessionAuth | null>(() => loadDelegate(config.syncMode === 'supabase'));
@@ -466,10 +484,15 @@ function RoomApp() {
   /** Cierra la sesión de la Mesa en esta pestaña sin salir de la sala. */
   const lockMesa = () => applyConfig({ ...config, presidencyKey: '', mesaRole: 'presidencia' });
 
-  const createRoom = async (draft: SupabaseConfig) => {
+  const createRoom = async (draft: SupabaseConfig, org: { code: string; key: string }) => {
     if (!state) return 'Espere a que cargue la sesión.';
-    const r = await createOnlineRoom(draft, state);
+    const r = await createOnlineRoom(draft, state, org);
     if (!r.ok) return r.error;
+    try {
+      sessionStorage.setItem('camara_org_v1', JSON.stringify(org));
+    } catch {
+      /* sin almacenamiento */
+    }
     applyConfig({ ...r.config, mesaRole: 'presidencia' });
     setNewRoom(true);
     return null;
@@ -643,7 +666,16 @@ function RoomApp() {
           </div>
         )}
 
-        {state && viewMode === 'board' && (
+        {!remote && !demo && (viewMode === 'board' || viewMode === 'history') && (
+          <Landing onMesa={() => setViewMode('presidency')} onDemo={() => setDemoMode(true)} />
+        )}
+        {!remote && demo && (viewMode === 'board' || viewMode === 'history') && (
+          <p className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-700 bg-[#131C30] px-4 py-2 text-sm text-slate-300">
+            <span>Ejemplo con datos inventados.</span>
+            <button type="button" onClick={() => setDemoMode(false)} className="min-h-[44px] font-semibold text-amber-300 underline underline-offset-4">Volver al inicio</button>
+          </p>
+        )}
+        {state && viewMode === 'board' && (remote || demo) && (
           <PlenaryBoardView
             state={state}
             remainingSeconds={remainingSeconds}
@@ -777,7 +809,7 @@ function RoomApp() {
         )}
 
         {state && canAccessPresidency && viewMode === 'presidency' && presidencyUnlocked && isSecretary && (
-          <SecretaryConsole state={state} mesa={mesa} onToggleAttendance={toggleAttendance} />
+          <SecretaryConsole state={state} mesa={mesa} onToggleAttendance={toggleAttendance} loadAttendanceLog={loadAttendanceLog} />
         )}
 
         {state && canAccessPresidency && viewMode === 'org' && (
@@ -850,6 +882,7 @@ function RoomApp() {
                   <PublicPageCard state={state} online={remote} onUpdateSession={(patch) => updateSession(patch)} />
                   <SecretaryKeyCard online={remote} mesa={mesa} />
                   <AuditCard online={remote} mesa={mesa} rev={state.session.updatedAt} />
+                  <BackupCard state={state} online={remote} mesa={mesa} loadAttendanceLog={loadAttendanceLog} />
                 </div>
               </div>
             }
@@ -880,7 +913,7 @@ function RoomApp() {
           />
         )}
 
-        {state && viewMode === 'history' && <HistoryMinutesView state={{ ...state, history: state.history.filter((h) => !h.isTest) }} />}
+        {state && viewMode === 'history' && (remote || demo) && <HistoryMinutesView state={{ ...state, history: state.history.filter((h) => !h.isTest) }} />}
       </main>
 
 

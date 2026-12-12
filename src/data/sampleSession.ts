@@ -384,6 +384,8 @@ const SESSION_DEFAULTS = {
   recessReason: '',
   singleDevice: true,
   publicMode: 'totals' as const,
+  majorityBase: 'total' as const,
+  zeroTie: 'empate' as const,
   publicCode: null,
   orgId: null,
 };

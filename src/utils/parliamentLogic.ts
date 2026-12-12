@@ -70,10 +70,17 @@ export function getMajorityRuleLabel(rule: MajorityRule): string {
   }
 }
 
+/** Reglas de la sala (por defecto: mayoría sobre el total y 0 a 0 = empate). */
+export interface TallyRules {
+  majorityBase?: 'total' | 'present';
+  zeroTie?: 'empate' | 'rechazado';
+}
+
 export function calculateTally(
   motion: Motion,
   members: Member[],
-  votes: VoteRecord[]
+  votes: VoteRecord[],
+  rules: TallyRules = {}
 ): TallyStats {
   const totalMembers = members.length;
   const presentMembers = members.filter((m) => m.attendance === 'present');
@@ -110,18 +117,20 @@ export function calculateTally(
     if (favorCount > contraCount) {
       computedResult = 'APROBADO';
     } else if (favorCount === contraCount) {
-      computedResult = 'EMPATE';
+      computedResult = favorCount === 0 && rules.zeroTie === 'rechazado' ? 'RECHAZADO' : 'EMPATE';
     } else {
       computedResult = 'RECHAZADO';
     }
   } else if (motion.majorityRule === 'absoluta') {
-    requiredVotes = Math.floor(totalMembers / 2) + 1;
-    barTotal = Math.max(totalMembers, 1);
+    const base = rules.majorityBase === 'present' ? presentCount : totalMembers;
+    requiredVotes = Math.floor(base / 2) + 1;
+    barTotal = Math.max(base, 1);
     // Sin el umbral exigido no hay empate posible: se rechaza.
     computedResult = favorCount >= requiredVotes ? 'APROBADO' : 'RECHAZADO';
   } else {
-    requiredVotes = Math.ceil((totalMembers * 2) / 3);
-    barTotal = Math.max(totalMembers, 1);
+    const base = rules.majorityBase === 'present' ? presentCount : totalMembers;
+    requiredVotes = Math.floor((base * 2 + 2) / 3);
+    barTotal = Math.max(base, 1);
     // Sin el umbral exigido no hay empate posible: se rechaza.
     computedResult = favorCount >= requiredVotes ? 'APROBADO' : 'RECHAZADO';
   }
@@ -151,7 +160,7 @@ export function calculateTally(
 
 /** Conteo que se muestra: en vivo mientras está abierta; el oficial guardado una vez cerrada. */
 export function resolveTally(motion: Motion, state: ParliamentState): TallyStats {
-  const live = calculateTally(motion, state.members, state.votes);
+  const live = calculateTally(motion, state.members, state.votes, state.session);
   if (motion.status !== 'closed' && motion.status !== 'declared') return live;
   const h = state.history.find((x) => x.motionId === motion.id && x.round === motion.round);
   if (!h) return live;
@@ -184,10 +193,11 @@ export function buildHistoryEntry(
   votes: VoteRecord[],
   quorumRequired: number,
   overrideResult?: ResolutionResult,
-  declaredAtIso: string | null = null
+  declaredAtIso: string | null = null,
+  rules: TallyRules = {}
 ): HistoryEntry {
   const quorum = calculateQuorum(members, quorumRequired);
-  const tally = calculateTally(motion, members, votes);
+  const tally = calculateTally(motion, members, votes, rules);
   const voteByMember = new Map<string, VoteRecord>();
 
   for (const v of votes) {
@@ -471,8 +481,9 @@ export function parseBulkMembersText(
 }
 
 /** Resultado según la regla, igual que presidency_close_voting. */
-export function resultFor(rule: MajorityRule, favor: number, contra: number, totalMembers: number): { result: ResolutionResult; required: number } {
-  const required = rule === 'simple' ? contra + 1 : rule === 'absoluta' ? Math.floor(totalMembers / 2) + 1 : Math.floor((totalMembers * 2 + 2) / 3);
-  const result: ResolutionResult = favor >= required ? 'APROBADO' : rule === 'simple' && favor === contra ? 'EMPATE' : 'RECHAZADO';
+export function resultFor(rule: MajorityRule, favor: number, contra: number, base: number, zeroTie: TallyRules['zeroTie'] = 'empate'): { result: ResolutionResult; required: number } {
+  const required = rule === 'simple' ? contra + 1 : rule === 'absoluta' ? Math.floor(base / 2) + 1 : Math.floor((base * 2 + 2) / 3);
+  const result: ResolutionResult =
+    favor >= required ? 'APROBADO' : rule === 'simple' && favor === contra ? (favor === 0 && zeroTie === 'rechazado' ? 'RECHAZADO' : 'EMPATE') : 'RECHAZADO';
   return { result, required };
 }

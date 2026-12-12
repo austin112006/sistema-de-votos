@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { Building2, LogOut, Plus, Trash2 } from 'lucide-react';
+import { Building2, FileSpreadsheet, KeyRound, LogOut, Plus, Trash2 } from 'lucide-react';
+import { downloadSessionsExcel } from '../lib/exports';
 import type { MemberRole, Motion } from '../types/parliament';
 import { callRpc, errorText, motionRow } from '../lib/supabaseSync';
 import { PublicArchiveView } from './PublicView';
@@ -40,7 +41,7 @@ export function OrgView(props: Props) {
   const [auth, setAuth] = useState<OrgAuth | null>(loadAuth);
   const [org, setOrg] = useState<{ name: string; code: string; members: OrgMember[]; templates: OrgTemplate[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<'padron' | 'plantillas' | 'archivo' | 'estadisticas'>('padron');
+  const [tab, setTab] = useState<'padron' | 'salas' | 'plantillas' | 'archivo' | 'estadisticas'>('padron');
 
   const reload = useCallback(async (a: OrgAuth) => {
     const r = await callRpc(props.client, 'org_get', { p_org_code: a.code, p_org_key: a.key });
@@ -57,7 +58,7 @@ export function OrgView(props: Props) {
   if (!auth || !org) return <OrgLogin client={props.client} error={error} onReady={async (a) => { if (await reload(a)) { saveAuth(a); setAuth(a); } }} />;
 
   const logout = () => { saveAuth(null); setAuth(null); setOrg(null); };
-  const tabs = [['padron', 'Padrón'], ['plantillas', 'Plantillas'], ['archivo', 'Archivo'], ['estadisticas', 'Estadísticas']] as const;
+  const tabs = [['padron', 'Padrón'], ['salas', 'Salas'], ['plantillas', 'Plantillas'], ['archivo', 'Archivo'], ['estadisticas', 'Estadísticas y Excel']] as const;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -78,6 +79,7 @@ export function OrgView(props: Props) {
         </p>
       )}
       {tab === 'padron' && <Roster {...props} auth={auth} members={org.members} onSaved={() => reload(auth)} />}
+      {tab === 'salas' && <Rooms client={props.client} auth={auth} />}
       {tab === 'plantillas' && <Templates {...props} auth={auth} templates={org.templates} onSaved={() => reload(auth)} />}
       {tab === 'archivo' && <PublicArchiveView client={props.client} search="org_archive" extra={{ p_org_code: auth.code, p_org_key: auth.key }} />}
       {tab === 'estadisticas' && <Stats client={props.client} auth={auth} />}
@@ -90,6 +92,7 @@ function OrgLogin({ client, error, onReady }: { client: SupabaseClient; error: s
   const [code, setCode] = useState('');
   const [key, setKey] = useState('');
   const [name, setName] = useState('');
+  const [master, setMaster] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submit = async (e: React.FormEvent) => {
@@ -97,7 +100,7 @@ function OrgLogin({ client, error, onReady }: { client: SupabaseClient; error: s
     setBusy(true);
     setMsg(null);
     if (mode === 'create') {
-      const r = await callRpc(client, 'create_org', { p_org_code: code, p_org_key: key, p_name: name });
+      const r = await callRpc(client, 'create_org', { p_org_code: code, p_org_key: key, p_name: name, p_master_key: master });
       if (!r.ok) {
         setBusy(false);
         return setMsg(r.error === 'KEY_TOO_SHORT' ? 'La clave debe tener al menos 10 caracteres.' : r.error === 'INVALID_CODE' ? 'El código debe tener de 4 a 24 letras, números o guiones.' : r.error === 'DUPLICATE_CODE' ? 'Ese código de institución ya existe.' : errorText(r.error));
@@ -120,7 +123,14 @@ function OrgLogin({ client, error, onReady }: { client: SupabaseClient; error: s
         )}
         <div><label htmlFor="org-code" className="block text-xs text-slate-400 mb-1">Código de institución</label><input id="org-code" required value={code} onChange={(e) => setCode(e.target.value)} className={`${INPUT} uppercase`} placeholder="AEMED-UCR" /></div>
         <div><label htmlFor="org-key" className="block text-xs text-slate-400 mb-1">Clave de institución</label><input id="org-key" type="password" required value={key} onChange={(e) => setKey(e.target.value)} className={INPUT} placeholder={mode === 'create' ? 'Mínimo 10 caracteres' : ''} /></div>
-        {mode === 'create' && <p className="text-xs text-amber-200">Guarde la clave: no se puede recuperar.</p>}
+        {mode === 'create' && (
+          <div>
+            <label htmlFor="org-master" className="block text-xs text-slate-400 mb-1">Clave maestra del administrador</label>
+            <input id="org-master" type="password" required value={master} onChange={(e) => setMaster(e.target.value)} className={INPUT} />
+            <p className="mt-1 text-xs text-slate-400">La define quien administra el proyecto de Supabase. Evita que cualquiera cree instituciones y salas.</p>
+          </div>
+        )}
+        {mode === 'create' && <p className="text-xs text-amber-200">Guarde la clave de institución: no se puede recuperar.</p>}
         {(msg || error) && <p role="alert" className="text-sm text-rose-300">{msg ?? error}</p>}
         <button type="submit" disabled={busy} className={`${BTN} w-full bg-amber-600 text-slate-950`}>{busy ? 'Un momento…' : mode === 'create' ? 'Crear y entrar' : 'Entrar'}</button>
       </form>
@@ -282,6 +292,67 @@ function Templates({ client, auth, templates, onSaved, roomReady, agenda, onAppl
   );
 }
 
+const KEY_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const newKey = () => Array.from(crypto.getRandomValues(new Uint32Array(12)), (x) => KEY_CHARS[x % KEY_CHARS.length]).join('');
+
+/** Salas de la institución: si se pierde la clave de Presidencia, aquí se genera otra. */
+function Rooms({ client, auth }: { client: SupabaseClient; auth: OrgAuth }) {
+  const [rooms, setRooms] = useState<any[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [issued, setIssued] = useState<{ code: string; key: string } | null>(null);
+  const load = useCallback(async () => {
+    const r = await callRpc(client, 'org_rooms', { p_org_code: auth.code, p_org_key: auth.key });
+    if (r.ok) setRooms(r.rooms);
+    else setErr(errorText(r.error));
+  }, [client, auth]);
+  useEffect(() => void load(), [load]);
+  const reset = async (code: string) => {
+    const key = newKey();
+    const r = await callRpc(client, 'org_reset_room_key', { p_org_code: auth.code, p_org_key: auth.key, p_session_code: code, p_new_key: key });
+    setConfirm(null);
+    if (!r.ok) return setErr(errorText(r.error));
+    setIssued({ code, key });
+  };
+  return (
+    <section className={CARD}>
+      <h2 className="text-base font-semibold text-white">Salas de la institución</h2>
+      <p className="text-sm text-slate-400">Las salas creadas con esta institución. Si se pierde la clave de Presidencia, genere una nueva: la anterior deja de servir.</p>
+      {issued && (
+        <div role="status" className="rounded-lg border border-amber-500/60 bg-amber-500/10 p-3 space-y-1">
+          <p className="text-sm text-amber-100">Nueva clave de Presidencia de la sala <strong>{issued.code}</strong>. Entréguela en persona; no se vuelve a mostrar.</p>
+          <p className="font-mono text-2xl tracking-widest text-white" data-testid="new-room-key">{issued.key}</p>
+        </div>
+      )}
+      {err && <p role="alert" className="text-sm text-rose-300">{err}</p>}
+      {!rooms ? <p className="text-sm text-slate-400">Cargando…</p> : rooms.length === 0 ? <p className="text-sm text-slate-300">Todavía no hay salas creadas con esta institución.</p> : (
+        <ul className="divide-y divide-slate-800">
+          {rooms.map((x) => (
+            <li key={x.code} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+              <span className="text-sm">
+                <strong className="font-mono">{x.code}</strong> · {x.title}
+                <span className="block text-xs text-slate-400">
+                  {new Date(x.startedAt).toLocaleDateString('es-CR')} · {x.members} miembros · {x.endedAt ? 'Terminada' : 'Abierta'}
+                </span>
+              </span>
+              {confirm === x.code ? (
+                <span className="flex gap-2">
+                  <button type="button" onClick={() => void reset(x.code)} className={`${BTN} bg-amber-600 text-slate-950`}>Sí, generar</button>
+                  <button type="button" onClick={() => setConfirm(null)} className={`${BTN} bg-[#1E293B] border border-slate-700`}>No</button>
+                </span>
+              ) : (
+                <button type="button" onClick={() => setConfirm(x.code)} aria-label={`Nueva clave de Presidencia para ${x.code}`} className={`${BTN} bg-[#1E293B] border border-slate-700`}>
+                  <KeyRound className="w-4 h-4" /> Nueva clave
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function Stats({ client, auth }: { client: SupabaseClient; auth: OrgAuth }) {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -291,13 +362,28 @@ function Stats({ client, auth }: { client: SupabaseClient; auth: OrgAuth }) {
   }, [client, auth, from, to]);
   useEffect(() => void run(), []); // eslint-disable-line react-hooks/exhaustive-deps
   const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)} %` : '—');
+  const [exporting, setExporting] = useState(false);
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
+  const excel = async () => {
+    setExporting(true);
+    const r = await callRpc(client, 'org_export', { p_org_code: auth.code, p_org_key: auth.key, p_from: from || null, p_to: to || null });
+    setExporting(false);
+    if (!r.ok) return setExportMsg(errorText(r.error));
+    if (!r.sessions.length) return setExportMsg('No hay salas en ese período.');
+    downloadSessionsExcel(r.sessions, `${auth.code} ${from || 'inicio'} a ${to || 'hoy'}`);
+    setExportMsg(`Excel con ${r.sessions.length} sesiones: hojas de sesiones, asistencia, votaciones y votos nominales.`);
+  };
   return (
     <div className="space-y-4">
       <form onSubmit={(e) => { e.preventDefault(); void run(); }} className="flex flex-wrap items-end gap-2">
         <div><label htmlFor="st-from" className="block text-xs text-slate-400 mb-1">Desde</label><input id="st-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="min-h-[44px] rounded-lg border border-slate-700 bg-[#0B1120] px-2" /></div>
         <div><label htmlFor="st-to" className="block text-xs text-slate-400 mb-1">Hasta</label><input id="st-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} className="min-h-[44px] rounded-lg border border-slate-700 bg-[#0B1120] px-2" /></div>
         <button type="submit" className={`${BTN} bg-amber-600 text-slate-950`}>Calcular</button>
+        <button type="button" disabled={exporting} onClick={() => void excel()} className={`${BTN} bg-emerald-700 hover:bg-emerald-600 text-white`}>
+          <FileSpreadsheet className="w-4 h-4" /> {exporting ? 'Preparando…' : 'Descargar Excel del período'}
+        </button>
       </form>
+      {exportMsg && <p role="status" className="text-sm text-slate-200">{exportMsg}</p>}
       {!res ? <p className="text-slate-400">Calculando…</p> : !res.ok ? <p role="alert" className="text-rose-300">{errorText(res.error)}</p> : (
         <>
           <p className="text-sm text-slate-300">{res.sessions} sesiones terminadas y vinculadas a la institución. Las votaciones secretas cuentan como participación pero no por bancada.</p>

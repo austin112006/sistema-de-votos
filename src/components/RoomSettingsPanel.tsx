@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ClipboardList, RefreshCw, Smartphone, UserCheck } from 'lucide-react';
+import { ClipboardList, Pencil, RefreshCw, Smartphone, UserCheck } from 'lucide-react';
 import type { AttendanceEvent, ParliamentState } from '../types/parliament';
 
 interface RoomSettingsPanelProps {
@@ -59,6 +59,7 @@ export const RoomSettingsPanel: React.FC<RoomSettingsPanelProps> = ({ state, onl
   return (
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
       <div className="space-y-6">
+        <SessionInfoCard state={state} onUpdateSession={onUpdateSession} />
         <section className={CARD}>
           <h2 className="text-base font-semibold text-white inline-flex items-center gap-2">
             <UserCheck className="w-4 h-4 text-emerald-400" /> Asistencia y teléfonos
@@ -158,3 +159,88 @@ export const RoomSettingsPanel: React.FC<RoomSettingsPanelProps> = ({ state, onl
     </div>
   );
 };
+
+/** Nombre de la sesión y de la cámara: se ven en el tablero, los celulares, la página pública y el acta. */
+function SessionInfoCard({ state, onUpdateSession }: { state: ParliamentState; onUpdateSession: (p: Partial<ParliamentState['session']>) => Promise<boolean> }) {
+  const [title, setTitle] = useState(state.session.title);
+  const [chamber, setChamber] = useState(state.session.chamberName);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const ended = !!state.session.endedAt;
+  useEffect(() => {
+    setTitle(state.session.title);
+    setChamber(state.session.chamberName);
+  }, [state.session.title, state.session.chamberName]);
+  const dirty = title.trim() !== state.session.title || chamber.trim() !== state.session.chamberName;
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || !chamber.trim()) return;
+    setBusy(true);
+    const ok = await onUpdateSession({ title: title.trim(), chamberName: chamber.trim() });
+    setBusy(false);
+    if (ok) {
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 2500);
+    }
+  };
+  const input = 'w-full min-h-[44px] bg-[#0B1120] border border-slate-700 rounded-lg px-3 text-sm text-white disabled:opacity-60';
+  return (
+    <section className={CARD} aria-labelledby="session-info-h">
+      <h2 id="session-info-h" className="text-base font-semibold text-white inline-flex items-center gap-2">
+        <Pencil className="w-4 h-4 text-amber-400" /> Datos de la sesión
+      </h2>
+      <form onSubmit={save} className="space-y-3">
+        <div>
+          <label htmlFor="session-title" className="block text-xs text-slate-400 mb-1">Nombre de la sesión</label>
+          <input id="session-title" required maxLength={160} disabled={ended} value={title} onChange={(e) => setTitle(e.target.value)} className={input} placeholder="Sesión Ordinaria N.º 1" />
+        </div>
+        <div>
+          <label htmlFor="session-chamber" className="block text-xs text-slate-400 mb-1">Nombre de la cámara u organización</label>
+          <input id="session-chamber" required maxLength={160} disabled={ended} value={chamber} onChange={(e) => setChamber(e.target.value)} className={input} placeholder="Asamblea de Estudiantes" />
+        </div>
+        <p className="text-xs text-slate-400">Se ve en el tablero, los celulares, la página pública y el acta. El código de la sala no cambia.</p>
+        <div className="flex items-center gap-3">
+          <button type="submit" disabled={busy || ended || !dirty || !title.trim() || !chamber.trim()} className="min-h-[44px] px-4 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-sm font-semibold text-slate-950">
+            {busy ? 'Guardando…' : 'Guardar'}
+          </button>
+          {saved && <span role="status" className="text-sm text-emerald-300">Guardado.</span>}
+          {ended && <span className="text-xs text-slate-400">La sesión terminó: ya no se puede cambiar.</span>}
+        </div>
+      </form>
+      <RulesEditor state={state} onUpdateSession={onUpdateSession} />
+    </section>
+  );
+}
+
+/** Reglas de votación de la sala, según el reglamento de cada organización. */
+function RulesEditor({ state, onUpdateSession }: { state: ParliamentState; onUpdateSession: (p: Partial<ParliamentState['session']>) => Promise<boolean> }) {
+  const [busy, setBusy] = useState(false);
+  const voting = state.motions.some((m) => m.status === 'open');
+  const locked = busy || voting || !!state.session.endedAt;
+  const set = async (patch: Partial<ParliamentState['session']>) => {
+    setBusy(true);
+    await onUpdateSession(patch);
+    setBusy(false);
+  };
+  const select = 'w-full min-h-[44px] bg-[#0B1120] border border-slate-700 rounded-lg px-3 text-sm text-white disabled:opacity-60';
+  return (
+    <div className="border-t border-slate-800 pt-4 space-y-3">
+      <h3 className="text-sm font-semibold text-white">Reglas de votación</h3>
+      <div>
+        <label htmlFor="majority-base" className="block text-xs text-slate-400 mb-1">La mayoría absoluta y la calificada (2/3) se cuentan sobre</label>
+        <select id="majority-base" disabled={locked} value={state.session.majorityBase} onChange={(e) => void set({ majorityBase: e.target.value as 'total' | 'present' })} className={select}>
+          <option value="total">El total de miembros de la sala</option>
+          <option value="present">Los miembros presentes al cerrar la votación</option>
+        </select>
+      </div>
+      <div>
+        <label htmlFor="zero-tie" className="block text-xs text-slate-400 mb-1">En mayoría simple, si nadie vota a favor ni en contra (0 a 0)</label>
+        <select id="zero-tie" disabled={locked} value={state.session.zeroTie} onChange={(e) => void set({ zeroTie: e.target.value as 'empate' | 'rechazado' })} className={select}>
+          <option value="empate">Es empate (se puede repetir la votación)</option>
+          <option value="rechazado">Se rechaza</option>
+        </select>
+      </div>
+      <p className="text-xs text-slate-400">{voting ? 'Con una votación abierta no se pueden cambiar las reglas.' : 'Revíselas con su reglamento antes de la primera votación. Cada cambio queda en la auditoría.'}</p>
+    </div>
+  );
+}

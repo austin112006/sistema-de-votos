@@ -222,14 +222,14 @@ export const localEngine = {
     if (m?.status !== 'open') return 'VOTING_CLOSED';
     const closed: Motion = { ...m, status: 'closed', closedAt: iso() };
     let entry = {
-      ...buildHistoryEntry(closed, s.members, s.votes, s.session.quorumRequired), isTest: !!m.isTest, secret: !!m.secret, parentId: m.parentId ?? null,
+      ...buildHistoryEntry(closed, s.members, s.votes, s.session.quorumRequired, undefined, null, s.session), majorityBase: s.session.majorityBase, isTest: !!m.isTest, secret: !!m.secret, parentId: m.parentId ?? null,
       blockItems: m.motionType === 'Votación en bloque'
         ? s.motions.filter((x) => x.blockId === m.id).sort((a, b) => a.sortOrder - b.sortOrder).map((x) => ({ code: x.code, title: x.title }))
         : null,
     };
     if (m.secret) {
       const t = s.secretTally?.[`${m.id}-r${m.round}`] ?? { favor: 0, contra: 0, abstencion: 0 };
-      const { result, required } = resultFor(m.majorityRule, t.favor, t.contra, entry.totalMembers);
+      const { result, required } = resultFor(m.majorityRule, t.favor, t.contra, s.session.majorityBase === 'present' ? entry.presentCount : entry.totalMembers, s.session.zeroTie);
       const voted = new Set(s.votes.filter((v) => v.motionId === m.id && v.round === m.round).map((v) => v.memberId));
       entry = {
         ...entry, favorCount: t.favor, contraCount: t.contra, abstencionCount: t.abstencion, result, requiredVotes: required,

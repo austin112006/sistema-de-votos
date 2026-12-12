@@ -45,6 +45,10 @@ export interface SessionInfo {
   /** Un solo teléfono por curul. */
   singleDevice: boolean;
   publicMode: PublicMode;
+  /** Mayoría absoluta y calificada: sobre el total de miembros o sobre los presentes. */
+  majorityBase: 'total' | 'present';
+  /** Mayoría simple con 0 votos a favor y 0 en contra. */
+  zeroTie: 'empate' | 'rechazado';
   publicCode: string | null;
   orgId: string | null;
   /** Solo en modo demostración: iniciativa a la que se vuelve al terminar la prueba. */
@@ -125,6 +129,8 @@ export interface NominalVoteSnapshot {
 
 export interface HistoryEntry {
   id: string;
+  /** Sobre qué se contó la mayoría absoluta o calificada. */
+  majorityBase?: 'total' | 'present';
   motionId: string;
   code: string;
   motionType: MotionType;

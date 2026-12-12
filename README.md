@@ -8,6 +8,18 @@ Versión completa: incluye las cuatro entregas.
 2. Pega todo el contenido de `supabase.sql` (versión 4) y presiona **Run**.
    Si ya lo habías corrido, no hace falta repetirlo (y si lo repites no borra datos).
 
+### Clave maestra (una sola vez)
+
+Para que nadie más cree instituciones ni salas en su Supabase, guarde una clave maestra.
+En **SQL Editor → New query** escriba (con su propia clave, mínimo 10 caracteres) y presione **Run**:
+
+```sql
+select public.admin_set_master_key('ESCRIBA-AQUI-SU-CLAVE-MAESTRA');
+```
+
+Con esa clave se crea la institución (menú «Institución»), y con la institución se crean las salas.
+Si la olvida, vuelva a correr la misma línea con una clave nueva.
+
 ## 2. Subir a GitHub
 
 1. Crea un repositorio nuevo en GitHub (puede ser privado).
@@ -22,7 +34,19 @@ Versión completa: incluye las cuatro entregas.
 
 **Nunca** pongas la clave `service_role` o secret de Supabase en este proyecto.
 
-## 4. Ingreso con correo institucional (opcional)
+## 4. Mantener Supabase activo (recomendado)
+
+El plan gratis de Supabase pausa el proyecto si pasa una semana sin uso. La tarea
+`.github/workflows/mantener-supabase-activo.yml` lo llama cada 3 días.
+
+1. En GitHub: **Add file → Create new file**.
+2. En el nombre escriba exactamente `.github/workflows/mantener-supabase-activo.yml`.
+3. Pegue el contenido del archivo y presione **Commit changes**.
+4. En la pestaña **Actions**, abra «Mantener Supabase activo» y presione **Run workflow** para probarla: debe quedar en verde.
+
+GitHub apaga las tareas programadas si el repositorio pasa 60 días sin cambios; si eso pasa, en **Actions** aparece un botón para volver a activarla.
+
+## 5. Ingreso con correo institucional (opcional)
 
 Solo si vas a usar «correo institucional» en una sala:
 
@@ -67,6 +91,13 @@ npm run dev
 - Tarjetas imprimibles: 8 por hoja, con QR de la curul (sin el PIN) y el PIN escrito.
 - Archivo y estadísticas de asistencia, participación y cohesión por bancada.
 - Ingreso con correo institucional: el miembro recibe un código y entra sin PIN.
+
+**Versión 4.2**
+- Portada con «Soy miembro», «Mesa Directiva» y «Ver sesión pública»; el ejemplo solo se ve si se pide.
+- Las salas se crean con el código y la clave de una institución; las instituciones, con la clave maestra.
+- Institución → Salas: genera una nueva clave de Presidencia si se pierde.
+- Reglas por sala: mayoría absoluta y calificada sobre el total o sobre los presentes; empate 0 a 0 o rechazo.
+- Respaldo de la sala (JSON) y Excel de la sesión; Excel del período en Institución → Estadísticas y Excel.
 
 ## Dónde está cada cosa
 

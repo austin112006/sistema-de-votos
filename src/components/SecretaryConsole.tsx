@@ -1,16 +1,18 @@
 import { UserCheck, UserX } from 'lucide-react';
 import type { ParliamentState } from '../types/parliament';
-import { AuditCard, EndSessionCard, type MesaCall } from './MesaToolsPanel';
+import { AuditCard, BackupCard, EndSessionCard, type MesaCall } from './MesaToolsPanel';
+import type { AttendanceEvent } from '../types/parliament';
 import { CARD } from './RoomSettingsPanel';
 
 interface Props {
   state: ParliamentState;
   mesa: MesaCall;
   onToggleAttendance: (memberId: string) => Promise<boolean>;
+  loadAttendanceLog: () => Promise<AttendanceEvent[] | null>;
 }
 
 /** Secretaría: asistencia, auditoría y acta. No abre ni cierra votaciones. */
-export function SecretaryConsole({ state, mesa, onToggleAttendance }: Props) {
+export function SecretaryConsole({ state, mesa, onToggleAttendance, loadAttendanceLog }: Props) {
   const ended = !!state.session.endedAt;
   const sorted = [...state.members].sort((a, b) => a.seatNumber - b.seatNumber);
   const present = sorted.filter((m) => m.attendance === 'present').length;
@@ -48,6 +50,7 @@ export function SecretaryConsole({ state, mesa, onToggleAttendance }: Props) {
         </section>
         <div className="space-y-6">
           <EndSessionCard state={state} online canEnd={false} mesa={mesa} onEndSession={async () => false} />
+          <BackupCard state={state} online mesa={mesa} loadAttendanceLog={loadAttendanceLog} />
           <AuditCard online mesa={mesa} rev={state.session.updatedAt + state.members.map((m) => m.attendance[0]).join('')} />
         </div>
       </div>

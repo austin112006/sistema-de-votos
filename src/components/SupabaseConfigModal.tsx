@@ -10,7 +10,7 @@ interface SupabaseConfigModalProps {
   isNewRoom: boolean;
   onClose: () => void;
   /** Devuelven null si todo salió bien, o el mensaje de error. */
-  onCreateRoom: (draft: SupabaseConfig) => Promise<string | null>;
+  onCreateRoom: (draft: SupabaseConfig, org: { code: string; key: string }) => Promise<string | null>;
   onResumeRoom: (draft: SupabaseConfig) => Promise<string | null>;
   onLeaveRoom: () => void;
 }
@@ -44,6 +44,23 @@ export const SupabaseConfigModal: React.FC<SupabaseConfigModalProps> = ({ isOpen
   const [publishableKey, setPublishableKey] = useState(config.publishableKey);
   const [roomCode, setRoomCode] = useState('');
   const [roomKey, setRoomKey] = useState('');
+  // Si ya entró a «Institución» en esta pestaña, se usan esos datos.
+  const savedOrg = (() => {
+    try {
+      return JSON.parse(sessionStorage.getItem('camara_org_v1') ?? 'null') as { code: string; key: string } | null;
+    } catch {
+      return null;
+    }
+  })();
+  const [orgCode, setOrgCode] = useState(savedOrg?.code ?? '');
+  const [orgKey, setOrgKey] = useState(savedOrg?.key ?? '');
+  // La ventana existe desde que carga la página: al abrirla se toman los datos de «Institución» si ya se entró.
+  useEffect(() => {
+    if (!isOpen) return;
+    if (savedOrg?.code && !orgCode) setOrgCode(savedOrg.code);
+    if (savedOrg?.key && !orgKey) setOrgKey(savedOrg.key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
   const [showKey, setShowKey] = useState(isNewRoom);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -77,7 +94,8 @@ export const SupabaseConfigModal: React.FC<SupabaseConfigModalProps> = ({ isOpen
     return { ok: r.ready, text: r.message };
   });
   const create = run(async () => {
-    const err = await onCreateRoom(draft);
+    if (!orgCode.trim() || !orgKey.trim()) return { ok: false, text: 'Escriba el código y la clave de su institución.' };
+    const err = await onCreateRoom(draft, { code: orgCode.trim().toUpperCase(), key: orgKey.trim() });
     return err ? { ok: false, text: err } : null;
   });
   const resume = run(async () => {
@@ -105,7 +123,7 @@ export const SupabaseConfigModal: React.FC<SupabaseConfigModalProps> = ({ isOpen
                 <p className="text-sm text-slate-300">Clave de Presidencia</p>
                 <p className="font-condensed text-3xl font-bold tracking-wider text-amber-400 select-all">{showKey ? config.presidencyKey : '••••••••••••'}</p>
                 <p className="text-sm text-slate-300">
-                  Guárdela ahora. Se pide al cerrar esta pestaña o usar otra computadora, y no se puede recuperar desde la aplicación.
+                  Guárdela ahora. Se pide al cerrar esta pestaña o usar otra computadora. Si se pierde, la institución puede generar otra en «Institución → Salas».
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" onClick={() => setShowKey((v) => !v)} className={DARK}>
@@ -124,7 +142,20 @@ export const SupabaseConfigModal: React.FC<SupabaseConfigModalProps> = ({ isOpen
             <>
               <section className="space-y-3">
                 <h3 className="text-base font-semibold text-white">Crear una sala nueva</h3>
-                <p className="text-sm text-slate-300">Copia los miembros y el orden del día actuales como punto de partida, con PIN nuevos y sin el historial. La clave de Presidencia se genera sola.</p>
+                <p className="text-sm text-slate-300">
+                  Solo una institución registrada puede crear salas. La sala queda vinculada a ella: aparece en su archivo y, si se pierde la clave de Presidencia, la institución puede generar otra.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="new-room-org" className="block text-sm text-slate-300 mb-1">Código de institución</label>
+                    <input id="new-room-org" value={orgCode} onChange={(e) => setOrgCode(e.target.value)} className={`${INPUT} uppercase`} autoComplete="off" />
+                  </div>
+                  <div>
+                    <label htmlFor="new-room-org-key" className="block text-sm text-slate-300 mb-1">Clave de institución</label>
+                    <input id="new-room-org-key" type="password" value={orgKey} onChange={(e) => setOrgKey(e.target.value)} className={INPUT} autoComplete="off" />
+                  </div>
+                </div>
+                <p className="text-xs text-slate-400">¿No tiene institución? Créela en el menú «Institución» (pide la clave maestra del administrador). La sala nueva copia los miembros y el orden del día que se ven ahora, con PIN nuevos.</p>
                 <button type="button" onClick={() => void create()} disabled={busy} className={GOLD}>
                   <Plus className="w-4 h-4" />
                   <span>{busy ? 'Espere…' : 'Crear sala en línea'}</span>
@@ -178,7 +209,7 @@ export const SupabaseConfigModal: React.FC<SupabaseConfigModalProps> = ({ isOpen
 
           <section className="border-t border-slate-800 pt-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-base font-semibold text-white">Script SQL, versión 4.1</h3>
+              <h3 className="text-base font-semibold text-white">Script SQL, versión 4.2</h3>
               <CopyButton text={SUPABASE_SCHEMA_SQL} label="Copiar SQL" className={DARK} />
             </div>
             <p className="text-sm text-slate-300">Ejecútelo una vez en el SQL Editor de Supabase. Actualiza la versión anterior sin borrar miembros ni votos.</p>
