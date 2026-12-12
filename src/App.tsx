@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Building2, Cloud, Gavel, KeyRound, LayoutGrid, LoaderCircle, Lock, Smartphone, Volume2, VolumeX } from 'lucide-react';
+import { BookOpen, Building2, Cloud, Gavel, KeyRound, LayoutGrid, LoaderCircle, Lock, Menu, Smartphone, Volume2, VolumeX, X } from 'lucide-react';
 import type { AppViewMode, AttendanceEvent, DelegateSessionAuth, Member, Motion, ParliamentState, SupabaseConfig, VoteChoice } from './types/parliament';
 import { generatePin4, parseBulkMembersText } from './utils/parliamentLogic';
 import { createSampleParliamentState } from './data/sampleSession';
@@ -487,11 +487,17 @@ function RoomApp() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0B1120] text-slate-100 flex flex-col overflow-x-hidden pb-20 md:pb-8">
+    <div className="min-h-screen bg-[#0B1120] text-slate-100 flex flex-col overflow-x-hidden pb-8">
       {/* Top 3-Zone Institutional Header */}
       <header className="sticky top-0 z-30 bg-[#0B1120]/95 backdrop-blur-md border-b border-slate-800/90">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-4 md:gap-8">
-          {/* Zone 1: Brand wordmark */}
+          {/* Zone 1: menú del celular + nombre */}
+          <div className="flex items-center gap-2 min-w-0">
+          <MobileMenu
+            viewMode={viewMode}
+            canAccessPresidency={canAccessPresidency}
+            onSelect={setViewMode}
+          />
           <a
             href="#top"
             onClick={(e) => {
@@ -502,6 +508,7 @@ function RoomApp() {
           >
             Cámara Plenaria
           </a>
+          </div>
 
           {/* Zone 2: 4 clean navigation links on desktop */}
           <nav
@@ -876,59 +883,6 @@ function RoomApp() {
         {state && viewMode === 'history' && <HistoryMinutesView state={{ ...state, history: state.history.filter((h) => !h.isTest) }} />}
       </main>
 
-      {/* Mobile Fixed Bottom Navigation (within <=15% viewport height cap) */}
-      <nav
-        aria-label="Navegación móvil"
-        className={`md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#0B1120]/95 backdrop-blur-md border-t border-slate-800 grid h-14 ${
-          canAccessPresidency ? 'grid-cols-4' : 'grid-cols-3'
-        }`}
-      >
-        <button
-          type="button"
-          onClick={() => setViewMode('board')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
-            viewMode === 'board' ? 'text-amber-400' : 'text-slate-400'
-          }`}
-        >
-          <LayoutGrid className="w-4 h-4" />
-          <span>Tablero</span>
-        </button>
-
-        {canAccessPresidency && (
-          <button
-            type="button"
-            onClick={() => setViewMode('presidency')}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
-              viewMode === 'presidency' ? 'text-amber-400' : 'text-slate-400'
-            }`}
-          >
-            <Gavel className="w-4 h-4" />
-            <span>Mesa</span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => setViewMode('mobile')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
-            viewMode === 'mobile' ? 'text-amber-400' : 'text-slate-400'
-          }`}
-        >
-          <Smartphone className="w-4 h-4" />
-          <span>Curul</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setViewMode('history')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
-            viewMode === 'history' ? 'text-amber-400' : 'text-slate-400'
-          }`}
-        >
-          <BookOpen className="w-4 h-4" />
-          <span>Actas</span>
-        </button>
-      </nav>
 
       {/* Supabase & SQL Modal (solo Presidencia) */}
       {canAccessPresidency && (presidencyUnlocked || !remote) && viewMode === 'presidency' && (
@@ -945,7 +899,7 @@ function RoomApp() {
       )}
 
       {notice && (
-        <div key={notice.id} role="alert" className="fixed z-[60] left-1/2 -translate-x-1/2 bottom-20 md:bottom-6 w-max max-w-[92vw] rounded-lg bg-rose-100 text-rose-950 px-4 py-3 text-sm font-semibold shadow-xl">
+        <div key={notice.id} role="alert" className="fixed z-[60] left-1/2 -translate-x-1/2 bottom-6 w-max max-w-[92vw] rounded-lg bg-rose-100 text-rose-950 px-4 py-3 text-sm font-semibold shadow-xl">
           {notice.text}
         </div>
       )}
@@ -954,3 +908,67 @@ function RoomApp() {
 }
 
 export default App;
+
+/** Menú desplegable del celular, en la esquina superior izquierda. */
+function MobileMenu({ viewMode, canAccessPresidency, onSelect }: { viewMode: AppViewMode; canAccessPresidency: boolean; onSelect: (v: AppViewMode) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | TouchEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', close);
+    document.addEventListener('touchstart', close);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('touchstart', close);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  const items: Array<{ id: AppViewMode; label: string; icon: React.ReactNode; show: boolean }> = [
+    { id: 'board', label: 'Tablero', icon: <LayoutGrid className="w-5 h-5" />, show: true },
+    { id: 'presidency', label: 'Mesa (Presidencia)', icon: <Gavel className="w-5 h-5" />, show: canAccessPresidency },
+    { id: 'mobile', label: 'Mi curul', icon: <Smartphone className="w-5 h-5" />, show: true },
+    { id: 'history', label: 'Bitácora y actas', icon: <BookOpen className="w-5 h-5" />, show: true },
+    { id: 'org', label: 'Institución', icon: <Building2 className="w-5 h-5" />, show: canAccessPresidency },
+  ];
+  return (
+    <div ref={ref} className="relative md:hidden">
+      <button
+        type="button"
+        aria-label={open ? 'Cerrar menú' : 'Abrir menú'}
+        aria-expanded={open}
+        aria-controls="mobile-menu"
+        onClick={() => setOpen((o) => !o)}
+        className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center rounded-lg text-slate-200 hover:bg-[#131C30]"
+      >
+        {open ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+      </button>
+      {open && (
+        <ul id="mobile-menu" className="absolute left-0 top-full mt-2 w-64 rounded-xl border border-slate-700 bg-[#131C30] p-1.5 shadow-2xl shadow-black/60 z-50">
+          {items.filter((x) => x.show).map((x) => (
+            <li key={x.id}>
+              <button
+                type="button"
+                aria-current={viewMode === x.id ? 'page' : undefined}
+                onClick={() => {
+                  onSelect(x.id);
+                  setOpen(false);
+                }}
+                className={`w-full min-h-[48px] px-3 rounded-lg flex items-center gap-3 text-left text-base ${
+                  viewMode === x.id ? 'bg-amber-500/15 text-amber-300 font-semibold' : 'text-slate-100 hover:bg-[#1E293B]'
+                }`}
+              >
+                {x.icon}
+                {x.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
